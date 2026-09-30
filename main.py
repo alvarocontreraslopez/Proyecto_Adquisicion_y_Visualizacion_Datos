@@ -13,12 +13,25 @@ tournament_stages = pd.read_csv("datasetsWC26/tournament_stages.csv", sep = ",")
 worldcup_venues = pd.read_csv("datasetsWC26/worldcup_venues.csv", sep = ";")
 
 
-#print(euro_fem, match_lineups, match_register, national_teams, player_stats, squads_and_players, index_referees, matche_mundial_202, matches_mundial_2026, tournament_stages, worldcup_venues)
+# Creamos los DataFrames partiendo de los csv que seguramente más cosas en común tienen.
 
 df_partidos = matches_mundial_2026.copy()
 df_jugadores = squads_and_players.copy()
 df_eventos = match_register.copy()
 
-print(df_partidos.head(10))
-print(df_jugadores.head(10))
-print(df_eventos.head(10))
+# A continuación vamos a renombrar o juntar de otros csv todas las columnas necesarias para cada DataFrame.
+# Empezamos con el índice.
+
+df_partidos.index = range(1, len(df_partidos) + 1)
+df_partidos.index.name = "index_partido" 
+
+# Ya tenemos la primera columna, el índice.
+
+# Ahora vamos a meter columnas de otros csv con el merge.
+
+
+
+
+print(df_partidos)
+#print(df_eventos)
+#print(df_jugadores)
