@@ -219,10 +219,11 @@ df_eventos = df_eventos.replace("Review VAR", "VAR Review")
 
 df_eventos["minuto_evento"] = df_eventos["minuto_evento"].interpolate(method="linear").round()
 
+df_eventos = df_eventos.dropna(subset=["index_partido"])
+
 df_eventos = df_eventos.drop_duplicates()
 
 
-"""print(df_partidos)
+print(df_partidos)
 print(df_jugadores)
 print(df_eventos)
-"""
