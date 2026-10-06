@@ -1,4 +1,7 @@
 import pandas as pd
+import re
+from sklearn.linear_model import LinearRegression
+
 
 euro_fem = pd.read_csv("datasetsWC26/2001eurocopa_fem_stats.csv", sep = ",")
 match_lineups = pd.read_csv("datasetsWC26/2026match_lineups.csv", sep = ";")
@@ -19,11 +22,6 @@ df_partidos = matches_mundial_2026.copy()
 df_jugadores = squads_and_players.copy()
 df_eventos = match_register.copy()
 
-# Limpiamos los posibles duplicados que haya.
-
-"""df_partidos = df_partidos.drop_duplicates()
-df_jugadores = df_jugadores.drop_duplicates()
-df_eventos = df_eventos.drop_duplicates()"""
 
 # A continuación vamos a renombrar o juntar de otros csv todas las columnas necesarias para cada DataFrame.
 
@@ -54,7 +52,8 @@ df_partidos = pd.merge(df_partidos, national_teams[["team_id", "team_name"]], le
 df_partidos = df_partidos.rename(columns={"team_name": "seleccion_visitante"})
 df_partidos = df_partidos.drop(columns=["team_id"])
 
-# Ahora vamos a cambiar las columnas de los penaltys, ya que nos piden que sea 0 si no aplica y tiene NaN, lo mismo con la prórroga, que tiene que ser SI o NO.
+# Ahora vamos a cambiar las columnas de los penaltys, ya que nos piden que sea 0 si no aplica y tiene NaN, 
+# lo mismo con la prórroga, que tiene que ser SI o NO.
 
 df_partidos["home_penalty_score"] = df_partidos["home_penalty_score"].fillna(0)
 df_partidos["away_penalty_score"] = df_partidos["away_penalty_score"].fillna(0)
@@ -66,8 +65,9 @@ def calcular_prorroga(resultado):
         return "YES"
 df_partidos["prorroga"] = df_partidos["result_type"].apply(calcular_prorroga)
 
-# A continuación, vamos a hacer rename de todos los nombres de columnas, tal y como se nos pide, y luego pondremos el índice 
-# que nos piden y el orden. Por último borramos duplicados.
+# A continuación, vamos a hacer rename de todos los nombres de columnas, tal y como se nos pide, luego pondremos el índice 
+# que nos piden y el orden y después creamos una columna de fecha_partido homogénea utilizando expresiones regulares.
+# Por último borramos duplicados.
 
 df_partidos = df_partidos.rename(columns={"match_id": "index_partido", "date": "fecha_partido", "stage_name": "ronda",
 "stadium_name": "estadio", "city": "ciudad_partido", "country": "pais_partido", "home_score": "marcador_local",
@@ -76,10 +76,70 @@ df_partidos = df_partidos.rename(columns={"match_id": "index_partido", "date": "
 
 df_partidos = df_partidos.set_index("index_partido")
 
-df_partidos = df_partidos[["fecha_partido", "ronda", "estadio", "ciudad_partido", "pais_partido", "seleccion_local", "seleccion_visitante",
-"marcador_local", "marcador_visitante", "prorroga", "penalty_local", "penalty_visitante", "arbitro_partido"]]
+df_partidos = df_partidos[["fecha_partido", "ronda", "estadio", "ciudad_partido", "pais_partido", "seleccion_local",
+"seleccion_visitante", "marcador_local", "marcador_visitante", "prorroga", "penalty_local", "penalty_visitante", "arbitro_partido"]]
+
+def unificar_fecha(fecha):
+    fecha = str(fecha).strip().lower()
+
+    # Tenemos que diferenciar entre todos los posibles casos.
+
+    # Diccionario para pasar los meses a número.
+
+    meses = {"june": "06", "junio": "06", "jun": "06", "july": "07", "julio": "07", "jul": "07"}
+
+    # DD/MM/YYYY o DD.MM.YYYY
+    match = re.search(r"^(\d{2})[/\.](\d{2})[/\.](\d{4})$", fecha)  
+    if match:
+        dia, mes, anio = match.group(1), match.group(2), match.group(3)
+        return f"{dia}/{mes}/{anio}"
+
+    # MM/DD/YYYY
+    match = re.search(r"^(\d{2})-(\d{2})-(\d{4})$", fecha)
+    if match:
+        mes, dia, anio = match.group(1), match.group(2), match.group(3)
+        return f"{dia}/{mes}/{anio}"
+
+    # YYYYMMDD
+    match = re.search(r"^(\d{4})(\d{2})(\d{2})$", fecha)
+    if match:
+        anio, mes, dia = match.group(1), match.group(2), match.group(3)
+        return f"{dia}/{mes}/{anio}"
+
+    # YYYY-MM-DDTHH:MM:SSZ
+    match =  re.search(r"^(\d{4})-(\d{2})-(\d{2})t", fecha)
+    if match:
+        anio, mes, dia = match.group(1), match.group(2), match.group(3)
+        return f"{dia}/{mes}/{anio}"
+
+    # DD-mes-YY
+    match = re.search(r"^(\d{1,2})-([a-z]+)-(\d{2})$", fecha)
+    if match:
+        dia, mes_texto, anio_corto = match.group(1), match.group(2), match.group(3)
+        mes = meses.get(mes_texto, "00")
+        anio = f"20{anio_corto}"
+        return f"{dia.zfill(2)}/{mes}/{anio}"
+
+    # DD de mes de YYYY
+    match = re.search(r"^(\d{1,2})\s+(de\s+)?([a-z]+)\s+(de\s+)?(\d{4})$", fecha)
+    if match:
+        dia, mes_texto, anio = match.group(1), match.group(3), match.group(5)
+        mes = meses.get(mes_texto, "00")
+        return f"{dia.zfill(2)}/{mes}/{anio}"
+
+    # Mes DD, YYYY
+    match = re.search(r"^([a-z]+)\s+(\d{1,2})(?:,)?\s+(\d{4})$", fecha)
+    if match:
+        mes_texto, dia, anio = match.group(1), match.group(2), match.group(3)
+        mes = meses.get(mes_texto, "00")
+        return f"{dia.zfill(2)}/{mes}/{anio}"
+
+    return fecha
+
+df_partidos["fecha_partido"] = df_partidos["fecha_partido"].apply(unificar_fecha)
 
 df_partidos = df_partidos.drop_duplicates()
+
 
 # Ahora pasamos al DataFrame de los jugadores, lo primero, meteremos todas las columnas que necesitemos con merge.
 
@@ -89,6 +149,8 @@ df_jugadores = pd.merge(df_jugadores, player_stats[["player_id", "player_name", 
 df_jugadores = pd.merge(df_jugadores, national_teams[["team_id", "team_name"]], on="team_id", how="left")
 
 # Una vez hecho esto, vamos a renombrar todas las columnas tal y como nos piden y luego estableceremos el indice y el orden.
+# Vamos a completar datos faltantes mediante una imputación por la media, guiándonos de la media de valor de su equipo.
+# Ahora completaremos datos faltantes mediante imputación por regresión basándonos en estadísticas.
 # Por último borramos duplicados.
 
 df_jugadores = df_jugadores.rename(columns={"player_name": "nombre_jugador", "team_name": "seleccion_nacional", 
@@ -103,12 +165,43 @@ df_jugadores = df_jugadores[["seleccion_nacional", "club_jugador", "partidos_sel
 "partidos_jugados", "minutos_jugados", "goles", "asistencias", "tiros", "tarjetas_amarillas", "tarjetas_rojas", 
 "paradas", "goles_concedidos", "calificacion_media"]]
 
+medias_por_pais = df_jugadores.groupby("seleccion_nacional")["valor_mercado"].mean()
+df_jugadores["valor_mercado"] = df_jugadores["valor_mercado"].fillna(df_jugadores["seleccion_nacional"].map(medias_por_pais))
+
+columnas_portero = ["paradas", "goles_concedidos", "tarjetas_amarillas", "tarjetas_rojas"]
+columnas_campo = ["goles", "asistencias", "tarjetas_amarillas", "tarjetas_rojas"]
+
+df_jugadores[columnas_portero] = df_jugadores[columnas_portero].fillna(0)
+df_jugadores[columnas_campo] = df_jugadores[columnas_campo].fillna(0)
+
+def imputar_regresion(df, condicion, columnas_x):
+    con_nota = df[condicion & df["calificacion_media"].notna()]
+    sin_nota = df[condicion & df["calificacion_media"].isna()]
+    
+    if len(sin_nota) > 0:
+        modelo = LinearRegression()
+        modelo.fit(con_nota[columnas_x], con_nota["calificacion_media"])
+        
+        predicciones = modelo.predict(sin_nota[columnas_x])
+        
+        df.loc[condicion & df["calificacion_media"].isna(), "calificacion_media"] = predicciones
+
+nombre_posicion_portero = "GK" 
+
+es_portero = df_jugadores["posicion"] == nombre_posicion_portero
+es_jugador_campo = df_jugadores["posicion"] != nombre_posicion_portero
+
+imputar_regresion(df_jugadores, es_portero, columnas_portero)
+imputar_regresion(df_jugadores, es_jugador_campo, columnas_campo)
+
 df_jugadores = df_jugadores.drop_duplicates()
+
 
 # Ya hemos acabado los dos primeros DataFrames, ahora repetiremos el proceso con el tercero, empezamos metiendo todas las 
 # columnas necesarias con merge. Luego asignaremos el índice y renombraremos las columnas, también eliminaremos los
-# datos que no tienen sentido o nulos, como los del minuto 999. También aprovechamos para cambiar las filas de evento
-# "Review VAR" y las llamamos "VAR Review", ya que había dos tipos de nombre para el mismo evento. Por último borramos duplicados.
+# datos que no tienen sentido, como los del minuto 999, los nulos todavía no. También aprovechamos para cambiar las filas de evento
+# "Review VAR" y las llamamos "VAR Review", ya que había dos tipos de nombre para el mismo evento. 
+# Ahora completamos los datos faltantes mediante imputación por interpolación y por último borramos duplicados.
 
 df_eventos = pd.merge(df_eventos, squads_and_players[["player_name", "team_id", "player_id"]], on=["team_id", "player_id"], how="left")
 df_eventos = pd.merge(df_eventos, national_teams[["team_name", "team_id"]], on="team_id", how="left")
@@ -120,15 +213,16 @@ df_eventos = df_eventos.set_index("index_evento")
 
 df_eventos = df_eventos[["minuto_evento", "index_partido", "nombre_jugador", "tipo_evento", "seleccion_evento"]]
 
-df_eventos = df_eventos[(df_eventos["minuto_evento"] <= 120) | (df_eventos["minuto_evento"].isna())]
-
-df_eventos = df_eventos.drop_duplicates()
+df_eventos = df_eventos[((df_eventos["minuto_evento"] >= 0) & (df_eventos["minuto_evento"] <= 120)) | (df_eventos["minuto_evento"].isna())]
 
 df_eventos = df_eventos.replace("Review VAR", "VAR Review")
 
+df_eventos["minuto_evento"] = df_eventos["minuto_evento"].interpolate(method="linear").round()
 
-print(df_partidos)
+df_eventos = df_eventos.drop_duplicates()
+
+
+"""print(df_partidos)
 print(df_jugadores)
 print(df_eventos)
-
-
+"""
