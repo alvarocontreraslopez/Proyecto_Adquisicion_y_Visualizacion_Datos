@@ -92,13 +92,20 @@ def unificar_fecha(fecha):
     match = re.search(r"^(\d{2})[/\.](\d{2})[/\.](\d{4})$", fecha)  
     if match:
         dia, mes, anio = match.group(1), match.group(2), match.group(3)
-        return f"{dia}/{mes}/{anio}"
+        if mes not in ["06", "07"]:
+            return f"{mes}/{dia}/{anio}"
+        else:
+            return f"{dia}/{mes}/{anio}"
+
 
     # MM/DD/YYYY
     match = re.search(r"^(\d{2})-(\d{2})-(\d{4})$", fecha)
     if match:
         mes, dia, anio = match.group(1), match.group(2), match.group(3)
-        return f"{dia}/{mes}/{anio}"
+        if mes not in ["06", "07"]:
+            return f"{mes}/{dia}/{anio}"
+        else:
+            return f"{dia}/{mes}/{anio}"
 
     # YYYYMMDD
     match = re.search(r"^(\d{4})(\d{2})(\d{2})$", fecha)
@@ -116,7 +123,7 @@ def unificar_fecha(fecha):
     match = re.search(r"^(\d{1,2})-([a-z]+)-(\d{2})$", fecha)
     if match:
         dia, mes_texto, anio_corto = match.group(1), match.group(2), match.group(3)
-        mes = meses.get(mes_texto, "00")
+        mes = meses[mes_texto]
         anio = f"20{anio_corto}"
         return f"{dia.zfill(2)}/{mes}/{anio}"
 
@@ -124,14 +131,14 @@ def unificar_fecha(fecha):
     match = re.search(r"^(\d{1,2})\s+(de\s+)?([a-z]+)\s+(de\s+)?(\d{4})$", fecha)
     if match:
         dia, mes_texto, anio = match.group(1), match.group(3), match.group(5)
-        mes = meses.get(mes_texto, "00")
+        mes = meses[mes_texto]
         return f"{dia.zfill(2)}/{mes}/{anio}"
 
     # Mes DD, YYYY
     match = re.search(r"^([a-z]+)\s+(\d{1,2})(?:,)?\s+(\d{4})$", fecha)
     if match:
         mes_texto, dia, anio = match.group(1), match.group(2), match.group(3)
-        mes = meses.get(mes_texto, "00")
+        mes = meses[mes_texto]
         return f"{dia.zfill(2)}/{mes}/{anio}"
 
     return fecha
@@ -226,11 +233,11 @@ df_eventos = df_eventos.drop_duplicates()
 
 # Para concluir el bloque 1, importaremos los DataFrames a archivos Excel.
 
-df_partidos.to_excel("df_partidos.xlsx")
-df_jugadores.to_excel("df_jugadores.xlsx")
-df_eventos.to_excel("df_eventos.xlsx")
+df_partidos.to_excel("partidosWC26.xlsx")
+df_jugadores.to_excel("jugadoresWC2026.xlsx")
+df_eventos.to_excel("eventosWC26.xlsx")
 
 
-print(df_partidos)
-print(df_jugadores)
-print(df_eventos)
+print(df_partidos["fecha_partido"].unique())
+#print(df_jugadores)
+#print(df_eventos)
