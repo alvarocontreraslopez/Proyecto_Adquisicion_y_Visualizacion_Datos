@@ -237,6 +237,6 @@ df_jugadores.to_excel("jugadoresWC2026.xlsx")
 df_eventos.to_excel("eventosWC26.xlsx")
 
 
-print(df_partidos["fecha_partido"].unique())
-#print(df_jugadores)
-#print(df_eventos)
+print(df_partidos)
+print(df_jugadores)
+print(df_eventos)
