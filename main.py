@@ -97,7 +97,6 @@ def unificar_fecha(fecha):
         else:
             return f"{dia}/{mes}/{anio}"
 
-
     # MM/DD/YYYY
     match = re.search(r"^(\d{2})-(\d{2})-(\d{4})$", fecha)
     if match:
