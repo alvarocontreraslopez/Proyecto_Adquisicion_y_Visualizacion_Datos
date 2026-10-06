@@ -223,6 +223,7 @@ df_eventos = df_eventos.dropna(subset=["index_partido"])
 
 df_eventos = df_eventos.drop_duplicates()
 
+
 # Para concluir el bloque 1, importaremos los DataFrames a archivos Excel.
 
 df_partidos.to_excel("df_partidos.xlsx")
