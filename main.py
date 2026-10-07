@@ -24,7 +24,6 @@ df_eventos = match_register.copy()
 
 
 # A continuación vamos a renombrar o juntar de otros csv todas las columnas necesarias para cada DataFrame.
-
 # Vamos a meter columnas de otros csv con el merge, pero antes limpiamos los posibles duplicados que pueda haber en los otros csv.
 
 tournament_stages = tournament_stages.drop_duplicates()
@@ -66,8 +65,7 @@ def calcular_prorroga(resultado):
 df_partidos["prorroga"] = df_partidos["result_type"].apply(calcular_prorroga)
 
 # A continuación, vamos a hacer rename de todos los nombres de columnas, tal y como se nos pide, luego pondremos el índice 
-# que nos piden y el orden y después creamos una columna de fecha_partido homogénea utilizando expresiones regulares.
-# Por último borramos duplicados.
+# que nos piden y el orden. 
 
 df_partidos = df_partidos.rename(columns={"match_id": "index_partido", "date": "fecha_partido", "stage_name": "ronda",
 "stadium_name": "estadio", "city": "ciudad_partido", "country": "pais_partido", "home_score": "marcador_local",
@@ -78,6 +76,31 @@ df_partidos = df_partidos.set_index("index_partido")
 
 df_partidos = df_partidos[["fecha_partido", "ronda", "estadio", "ciudad_partido", "pais_partido", "seleccion_local",
 "seleccion_visitante", "marcador_local", "marcador_visitante", "prorroga", "penalty_local", "penalty_visitante", "arbitro_partido"]]
+
+# Unificamos el formato de escribir Estados Unidos, ya que se diferenciaba como "usa" y "USA".
+
+df_partidos["pais_partido"] = (df_partidos["pais_partido"].str.strip().str.upper())
+
+# También nos hemos dado cuenta de que el nombre de este árbitro está mál escrito una vez, así que lo ponemos bien. Al igual
+# que en las rondas, había algún espacio extra en "Quarter-finals" por ejemplo.
+
+df_partidos["arbitro_partido"] = df_partidos["arbitro_partido"].replace("Rafael Claus", "Raphael Claus")
+
+df_partidos["ronda"] = df_partidos["ronda"].str.strip()
+
+# Nos damos cuenta de que hay valores de panltis anotados que no tienen sentido 20, 30, 40 y lo dividimos entre 10, ya que 
+# 2, 3 y 4 si tiene sentido.
+
+def borrar(num:int):
+    if num> 10:
+        return num/10
+    else :
+        return num
+df_partidos["penalty_local"]=df_partidos["penalty_local"].map(borrar)
+
+df_partidos["penalty_visitante"]=df_partidos["penalty_visitante"].map(borrar)
+
+# Ahora creamos una columna de fecha_partido con un mismo formato de fecha utilizando expresiones regulares.
 
 def unificar_fecha(fecha):
     fecha = str(fecha).strip().lower()
@@ -144,6 +167,8 @@ def unificar_fecha(fecha):
 
 df_partidos["fecha_partido"] = df_partidos["fecha_partido"].apply(unificar_fecha)
 
+# Por último borramos duplicados.
+
 df_partidos = df_partidos.drop_duplicates()
 
 
@@ -155,9 +180,6 @@ df_jugadores = pd.merge(df_jugadores, player_stats[["player_id", "player_name", 
 df_jugadores = pd.merge(df_jugadores, national_teams[["team_id", "team_name"]], on="team_id", how="left")
 
 # Una vez hecho esto, vamos a renombrar todas las columnas tal y como nos piden y luego estableceremos el indice y el orden.
-# Vamos a completar datos faltantes mediante una imputación por la media, guiándonos de la media de valor de su equipo.
-# Ahora completaremos datos faltantes mediante imputación por regresión basándonos en estadísticas.
-# Por último borramos duplicados.
 
 df_jugadores = df_jugadores.rename(columns={"player_name": "nombre_jugador", "team_name": "seleccion_nacional", 
 "club_team": "club_jugador", "caps": "partidos_seleccion", "position": "posicion", "market_value_eur": "valor_mercado",
@@ -171,8 +193,22 @@ df_jugadores = df_jugadores[["seleccion_nacional", "club_jugador", "partidos_sel
 "partidos_jugados", "minutos_jugados", "goles", "asistencias", "tiros", "tarjetas_amarillas", "tarjetas_rojas", 
 "paradas", "goles_concedidos", "calificacion_media"]]
 
+# Observamos un caso atípico de un portero con 9 disparos, es imposible así que lo eliminamos.
+
+def sustituir_porterto_tiros(fila,columna):
+    if fila["posicion"] == "GK":
+        if fila[columna]==9:
+            return 0
+    return fila[columna]
+
+df_jugadores["tiros"]=df_jugadores.apply(sustituir_porterto_tiros,axis=1,columna="tiros")
+ 
+# Vamos a completar datos faltantes mediante una imputación por la media, guiándonos de la media de valor de su equipo.
+
 medias_por_pais = df_jugadores.groupby("seleccion_nacional")["valor_mercado"].mean()
 df_jugadores["valor_mercado"] = df_jugadores["valor_mercado"].fillna(df_jugadores["seleccion_nacional"].map(medias_por_pais))
+
+# Ahora completaremos datos faltantes mediante imputación por regresión basándonos en estadísticas.
 
 columnas_portero = ["paradas", "goles_concedidos", "tarjetas_amarillas", "tarjetas_rojas"]
 columnas_campo = ["goles", "asistencias", "tarjetas_amarillas", "tarjetas_rojas"]
@@ -200,14 +236,14 @@ es_jugador_campo = df_jugadores["posicion"] != nombre_posicion_portero
 imputar_regresion(df_jugadores, es_portero, columnas_portero)
 imputar_regresion(df_jugadores, es_jugador_campo, columnas_campo)
 
+# Por último borramos duplicados.
+
 df_jugadores = df_jugadores.drop_duplicates()
 
 
 # Ya hemos acabado los dos primeros DataFrames, ahora repetiremos el proceso con el tercero, empezamos metiendo todas las 
 # columnas necesarias con merge. Luego asignaremos el índice y renombraremos las columnas, también eliminaremos los
-# datos que no tienen sentido, como los del minuto 999, los nulos todavía no. También aprovechamos para cambiar las filas de evento
-# "Review VAR" y las llamamos "VAR Review", ya que había dos tipos de nombre para el mismo evento. 
-# Ahora completamos los datos faltantes mediante imputación por interpolación y por último borramos duplicados.
+# datos que no tienen sentido, como los del minuto 999, los nulos todavía no. También aprovechamos para cambiar las columnas de evento.
 
 df_eventos = pd.merge(df_eventos, squads_and_players[["player_name", "team_id", "player_id"]], on=["team_id", "player_id"], how="left")
 df_eventos = pd.merge(df_eventos, national_teams[["team_name", "team_id"]], on="team_id", how="left")
@@ -221,11 +257,18 @@ df_eventos = df_eventos[["minuto_evento", "index_partido", "nombre_jugador", "ti
 
 df_eventos = df_eventos[((df_eventos["minuto_evento"] >= 0) & (df_eventos["minuto_evento"] <= 120)) | (df_eventos["minuto_evento"].isna())]
 
+# "Review VAR" y las llamamos "VAR Review", ya que había dos tipos de nombre para el mismo evento. 
+
 df_eventos = df_eventos.replace("Review VAR", "VAR Review")
 
-df_eventos["minuto_evento"] = df_eventos["minuto_evento"].interpolate(method="linear").round()
+# Nos hemos dado cuenta que en los eventos había algunos que ocurrían por selecciones que eran clubes realmente como el
+# Real Madrid y así, por lo que los quitamos todos, ya que coincide que tienen índice de partido nulos.
 
 df_eventos = df_eventos.dropna(subset=["index_partido"])
+
+# Ahora completamos los datos faltantes mediante imputación por interpolación y por último borramos duplicados.
+
+df_eventos["minuto_evento"] = df_eventos["minuto_evento"].interpolate(method="linear").round()
 
 df_eventos = df_eventos.drop_duplicates()
 
@@ -236,7 +279,3 @@ df_partidos.to_excel("partidosWC26.xlsx")
 df_jugadores.to_excel("jugadoresWC2026.xlsx")
 df_eventos.to_excel("eventosWC26.xlsx")
 
-
-print(df_partidos)
-print(df_jugadores)
-print(df_eventos)
