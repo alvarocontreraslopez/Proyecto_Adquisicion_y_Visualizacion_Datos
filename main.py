@@ -278,6 +278,3 @@ df_eventos = df_eventos.drop_duplicates()
 df_partidos.to_excel("partidosWC26.xlsx")
 df_jugadores.to_excel("jugadoresWC2026.xlsx")
 df_eventos.to_excel("eventosWC26.xlsx")
-
-
-ksnfljhfojhaskas
