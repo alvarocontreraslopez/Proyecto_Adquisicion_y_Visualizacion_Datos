@@ -2,6 +2,7 @@ import pandas as pd
 import re
 from sklearn.linear_model import LinearRegression
 
+# Proyeto hecho por Eduardo del Cerro y Álvaro Contreras.
 
 euro_fem = pd.read_csv("datasetsWC26/2001eurocopa_fem_stats.csv", sep = ",")
 match_lineups = pd.read_csv("datasetsWC26/2026match_lineups.csv", sep = ";")
