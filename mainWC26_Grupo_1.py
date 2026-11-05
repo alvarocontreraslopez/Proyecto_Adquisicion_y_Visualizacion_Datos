@@ -198,7 +198,7 @@ df_jugadores = df_jugadores[["seleccion_nacional", "club_jugador", "partidos_sel
 
 def sustituir_porterto_tiros(fila,columna):
     if fila["posicion"] == "GK":
-        if fila[columna]==9:
+        if fila[columna] == 9:
             return 0
     return fila[columna]
 
