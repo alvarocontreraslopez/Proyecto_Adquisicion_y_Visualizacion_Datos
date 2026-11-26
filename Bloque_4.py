@@ -1,411 +1,452 @@
+"""Mundial 2026 · Bloque 4 (V5). Ejecutar junto a partidosWC26.xlsx.
 
-
-
-import argparse
+Instalación: python -m pip install pandas openpyxl pymupdf plotly streamlit
+Dashboard: python -m streamlit run Bloque_4.py
+Extracción y análisis: python Bloque_4.py
+FOOTBALL_DATA_TOKEN permite consultar plantillas en football-data.org.
+"""
+import hashlib
 import json
 import os
 import re
-import sqlite3
-import sys
 import time
 import unicodedata
 from pathlib import Path
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 import pandas as pd
-import requests
+import plotly.express as px
+import pymupdf
+
+BASE = Path(__file__).resolve().parent
+OUT = BASE / "resultados_b4"
+FIFA = "https://fdp.fifa.org/assetspublic/ce281/pdf/SquadLists-English.pdf"
+LIGAS = {"PL": ("Premier League", "en.1", 20), "PD": ("La Liga", "es.1", 20),
+         "BL1": ("Bundesliga", "de.1", 18), "SA": ("Serie A", "it.1", 20),
+         "FL1": ("Ligue 1", "fr.1", 18)}
+MESES = "Ene Feb Mar Abr May Jun Jul Ago Sep Oct Nov Dic".split()
 
 
-DATOS = Path(__file__).resolve().parent
-SALIDA = Path("resultados")
-FICHAS = SALIDA / "jugadores_enriquecidos.xlsx"
-FUTBOL = "https://v3.football.api-sports.io/"
-AGENTE = "Proyecto-ICAI-WC26-Bloque4/1.0 (analisis de estadios del Mundial)"
-CAMPOS = ["fecha_nacimiento", "altura_jugador", "peso_jugador"]
+def descargar(url, token=None):
+    """Una caché por URL permite abrir el panel sin repetir las llamadas."""
+    carpeta = OUT / "cache"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    ruta = carpeta / hashlib.sha256(url.encode()).hexdigest()
+    if ruta.exists():
+        return ruta.read_bytes()
+    headers = {"User-Agent": "ICAI-Proyecto-Mundial-2026/1.0"}
+    if token:
+        headers.update({"X-Auth-Token":token,"X-Unfold-Lineups":"true","X-Unfold-Subs":"true"})
+        time.sleep(6.2)
+    with urlopen(Request(url, headers=headers), timeout=35) as respuesta:
+        contenido = respuesta.read()
+    temporal = ruta.with_suffix(f".{os.getpid()}.tmp")
+    temporal.write_bytes(contenido)
+    temporal.replace(ruta)
+    return contenido
 
 
-def clave(valor):
-    """Iguala acentos, mayúsculas, signos y espacios sin modificar el Excel."""
-    if pd.isna(valor):
-        return ""
-    texto = str(valor).casefold().translate(str.maketrans({"ø": "o", "ł": "l", "œ": "oe"}))
-    texto = unicodedata.normalize("NFKD", texto)
-    texto = "".join(letra for letra in texto if not unicodedata.combining(letra))
-    return " ".join(re.findall(r"[^\W_]+", texto, flags=re.UNICODE))
+def normalizar(texto):
+    ascii_ = unicodedata.normalize("NFKD", str(texto).casefold())
+    return " ".join(re.findall("[a-z0-9]+", "".join(c for c in ascii_ if not unicodedata.combining(c))))
 
 
-def leer_excel(ruta, columnas):
-    if not ruta.is_file():
-        raise ValueError(f"Falta {ruta}. Comprueba su ruta o usa --archivo.")
+def convocatoria():
+    """El dorsal distingue incluso nombres duplicados dentro de una selección."""
+    filas = []
+    with pymupdf.open(stream=descargar(FIFA), filetype="pdf") as documento:
+        for pagina in documento:
+            lineas = pagina.get_text(sort=True).splitlines()
+            pais = next(re.fullmatch(r"(.+?)\s+\(([A-Z]{3})\)", l.strip())
+                        for l in lineas if re.fullmatch(r".+?\s+\([A-Z]{3}\)", l.strip()))
+            for linea in lineas:
+                inicio = re.match(r"\s*(\d+)\s+(GK|DF|MF|FW)\s+(.+)", linea)
+                if not inicio:
+                    continue
+                nombre = re.split(r"\s{2,}", inicio[3].strip())[0]
+                fecha = re.search(r"\d{2}/\d{2}/\d{4}", linea)
+                club = re.search(r"(.+?)\s*\(([A-Z]{3})\)", linea[fecha.end():].strip()) if fecha else None
+                filas.append((pais[1], int(inicio[1]), nombre, fecha[0] if fecha else None,
+                              club[1].strip() if club else "", club[2] if club else ""))
+    df = pd.DataFrame(filas, columns=["seleccion","dorsal","jugador","fecha","club","federacion"])
+    if len(df) != 1248 or df.seleccion.nunique() != 48 or df.duplicated(["seleccion","dorsal"]).any():
+        raise ValueError("La estructura de la lista FIFA ha cambiado. Revisa la extracción.")
+    df["fecha"] = pd.to_datetime(df.fecha, format="%d/%m/%Y", errors="coerce")
+    return df
+
+
+def club_key(nombre):
+    palabras = normalizar(nombre).split()
+    return " ".join(w for w in palabras if w not in {"fc","cf","afc","ac","sc","ud","rc","us","sv","de","del"} and not w.isdigit())
+
+
+# Grafías distintas en las convocatorias FIFA y en las listas de clubes.
+ALIAS = {club_key(a): club_key(b) for a,b in [
+    ("Atalanta Bergamo","Atalanta BC"),("Atlético De Madrid","Club Atlético de Madrid"),
+    ("Cagliari","Cagliari Calcio"),("Parma","Parma Calcio 1913"),("RC Lens","Racing Club de Lens"),
+    ("RC Strasbourg","RC Strasbourg Alsace"),("RCD Espanyol","RCD Espanyol de Barcelona"),
+    ("Rayo Vallecano","Rayo Vallecano de Madrid"),("Real Betis","Real Betis Balompié"),
+    ("Real Madrid C. F.","Real Madrid CF"),("Real Sociedad","Real Sociedad de Fútbol"),
+    ("US Sassuolo","US Sassuolo Calcio"),("Udinese","Udinese Calcio")]}
+# Clubes de las federaciones de las cinco ligas que no figuran en sus primeras
+# divisiones 2025/26. Un club nuevo sin equivalencia queda pendiente de revisión.
+OTROS = {club_key(c) for c in (
+    "AS Nancy|AS Saint-Etienne|Barnsley|Birmingham City FC|Braintree Town FC|CD Castellón|"
+    "Charlton Athletic FC|Coventry City FC|Cultural Leonesa|Derby County FC|FC Cosmos Koblenz|"
+    "FC Schalke 04|FC Sochaux-Montbéliard|Fortuna Düsseldorf|Frosinone|Granada CF|Hannover 96|"
+    "Holstein Kiel|Hull City FC|Ipswich Town FC|Karlsruher SC|Leicester City FC|Luton Town FC|"
+    "Middlesbrough FC|Millwall FC|Montpellier HSC|Norwich City FC|Port Vale FC|Portsmouth FC|"
+    "Racing Santander|Rotherham United FC|SC Bastia|She\xadeld United FC|Sheffield United FC|"
+    "Southampton FC|Stade Reims|Stoke City FC|Swansea City AFC|UC Sampdoria|Venezia FC|"
+    "Watford FC|Wrexham AFC").split("|")}
+
+
+def ligas_y_plantillas(token):
+    """2025/26 es la temporada europea inmediatamente anterior al Mundial."""
+    clubes, plantillas, fuentes = {}, [], []
+    for codigo,(liga, fichero, esperados) in LIGAS.items():
+        url = f"https://api.football-data.org/v4/competitions/{codigo}/teams?season=2025"
+        equipos = []
+        aviso = "Falta FOOTBALL_DATA_TOKEN"
+        if token:
+            try:
+                datos = json.loads(descargar(url, token))
+                if str(datos["season"]["startDate"])[:4] != "2025":
+                    raise ValueError("Temporada distinta de 2025/26")
+                equipos = datos["teams"]
+                aviso = "Consulta completada"
+            except (URLError, ValueError, KeyError) as error:
+                aviso = str(error)
+        nombres = set()
+        for equipo in equipos:
+            for campo in ("name","shortName"):
+                if equipo.get(campo):
+                    nombres.add(equipo[campo])
+            for persona in equipo.get("squad") or []:
+                if persona.get("id") and persona.get("name"):
+                    plantillas.append((liga,equipo["name"],persona["id"],persona["name"],persona.get("dateOfBirth")))
+        # El calendario público permite auditar los clubes de la temporada incluso
+        # si la cuenta carece de acceso al histórico o la API omite una plantilla.
+        url_cal = f"https://raw.githubusercontent.com/openfootball/football.json/master/2025-26/{fichero}.json"
+        partidos = json.loads(descargar(url_cal))["matches"]
+        calendario = {m[k] for m in partidos for k in ("team1","team2")}
+        if len(calendario) != esperados:
+            raise ValueError(f"Calendario incompleto para {liga}")
+        for nombre in nombres | calendario:
+            clubes[club_key(nombre)] = liga
+        fuentes.append((liga, len(equipos),sum(bool(e.get("squad")) for e in equipos),
+                        len(calendario),aviso))
+    df = pd.DataFrame(plantillas,columns=["liga","equipo_api","id_api","nombre_api","fecha_api"])
+    return clubes, df.drop_duplicates(), pd.DataFrame(fuentes,columns=[
+        "liga","equipos_API","plantillas_API","clubes_calendario","estado_API"])
+
+
+def analizar(token):
+    mundial = convocatoria()
+    clubes, plantilla, fuentes = ligas_y_plantillas(token)
+    def asignar(f):
+        k = club_key(f.club)
+        if not k:
+            return "Sin determinar"
+        conocida = clubes.get(k) or clubes.get(ALIAS.get(k))
+        if conocida:
+            return conocida
+        if k in OTROS or f.federacion not in {"ESP","GER","ENG","FRA","ITA","WAL","MON"}:
+            return "Otras ligas"
+        return "Sin determinar"
+    mundial["liga"] = [asignar(f) for f in mundial.itertuples()]
+    # Cruce directo de los futbolistas de las plantillas API con la convocatoria.
+    # Evita homónimos: misma fecha, liga y al menos dos palabras del nombre.
+    indice = {}
+    for fila in plantilla.itertuples():
+        indice.setdefault((fila.fecha_api,fila.liga),[]).append(fila)
+    ids = []
+    for f in mundial.itertuples():
+        opciones = indice.get((f.fecha.strftime("%Y-%m-%d"),f.liga),[]) if pd.notna(f.fecha) else []
+        palabras = set(normalizar(f.jugador).split())
+        candidatos = {p.id_api for p in opciones if len(palabras & set(normalizar(p.nombre_api).split())) >= 2}
+        ids.append(next(iter(candidatos)) if len(candidatos)==1 else None)
+    serie = pd.Series(ids,dtype="Int64")
+    mundial["id_coincidente_api"] = serie.mask(serie.duplicated(keep=False))
+    plantilla["coincide_convocado"] = plantilla.id_api.isin(mundial.id_coincidente_api.dropna())
+    return mundial,plantilla,fuentes
+
+
+def estadisticas(df):
+    grandes = [info[0] for info in LIGAS.values()]
+    clasificacion = df.liga.value_counts().reindex(grandes,fill_value=0).sort_values(ascending=False)
+    total, cinco = len(df), int(clasificacion.sum())
+    pendientes = int(df.liga.eq("Sin determinar").sum())
+    por_pais = pd.crosstab(df.seleccion,df.liga).reindex(columns=grandes+["Otras ligas","Sin determinar"],fill_value=0)
+    meses = df.fecha.dt.month.value_counts().reindex(range(1,13),fill_value=0)
+    meses.index = MESES
+    historia = pd.DataFrame({"Mundial":["2018","2022","2026"],"Convocados":[736,831,total],
+                             "Cinco ligas":[385,417,cinco],"Pendientes":[0,0,pendientes]})
+    historia["Mínimo (%)"] = 100*historia["Cinco ligas"]/historia.Convocados
+    historia["Máximo (%)"] = 100*(historia["Cinco ligas"]+historia.Pendientes)/historia.Convocados
+    lider = ", ".join(clasificacion.index[clasificacion.eq(clasificacion.max())])
+    q1,q4 = int(meses.iloc[:3].sum()),int(meses.iloc[-3:].sum())
+    inf,sup = historia.iloc[-1][["Mínimo (%)","Máximo (%)"]]
+    prev = historia.iloc[1]["Mínimo (%)"]
+    direccion = "menor" if sup < prev else "mayor" if inf > prev else "compatible con la de 2022"
+    texto = [
+        f"De {total} convocados, {int(meses.sum())} tienen fecha. Enero–marzo reúne {q1} y octubre–diciembre {q4}. "
+        "Para medir una ventaja deportiva haría falta comparar con población de referencia y medir el rendimiento.",
+        f"{lider} encabeza el recuento con {clasificacion.max()} convocados. Las cinco ligas suman {cinco}; "
+        f"{pendientes} quedan sin clasificar. La convocatoria incluye a quienes viajaron sin jugar minutos.",
+        f"La proporción pasó del {385/736:.2%} en 2018 al {prev:.2f}% en 2022. En 2026 queda entre "
+        f"{inf:.2f}% y {sup:.2f}% según los casos pendientes: es {direccion} respecto a 2022. "
+        "El cambio coincide con la ampliación del Mundial. Tres ediciones no permiten atribuirle un efecto causal."]
+    return meses,clasificacion,por_pais,historia,texto
+
+
+# Identificadores estables de los recintos localizados en OpenStreetMap.
+# La posición se calcula desde la geometría devuelta por la API v0.6.
+SEDES = dict(zip(
+    ["Estadio Azteca","Estadio Akron","BMO Field","SoFi Stadium","Gillette Stadium",
+     "MetLife Stadium","Lincoln Financial Field","Lumen Field","Mercedes-Benz Stadium",
+     "Levi's Stadium","NRG Stadium","Arrowhead Stadium","Hard Rock Stadium","AT&T Stadium",
+     "Estadio BBVA","BC Place"],
+    ["way/4758704","way/133439454","way/663457707","way/860635712","relation/18511570",
+     "way/24221553","way/32891768","relation/5838734","way/536744534","way/296503400",
+     "way/119422708","way/65960012","way/171419981","way/47086748","way/346397099","way/24705904"]))
+FIFA_SEDES = dict(zip(["Mexico City","Guadalajara","Toronto","Los Angeles","Boston","New York New Jersey",
+                       "Philadelphia","Seattle","Atlanta","San Francisco Bay Area","Houston","Kansas City",
+                       "Miami","Dallas","Monterrey","Vancouver"], SEDES))
+
+
+def coordenadas(nombre):
+    opciones = {normalizar(k):v for k,v in SEDES.items()}
+    opciones.update({normalizar(k+" Stadium"):SEDES[v] for k,v in FIFA_SEDES.items()})
+    claves = [normalizar(parte) for parte in re.split(r"[()]",nombre)]
+    objeto = next((opciones[k] for k in claves if k in opciones),None)
+    if not objeto:
+        raise ValueError("Nombre de estadio sin equivalencia OSM")
+    datos = json.loads(descargar(f"https://api.openstreetmap.org/api/0.6/{objeto}/full.json"))["elements"]
+    tipo,ident = objeto.split("/")
+    principal = next(e for e in datos if e["type"]==tipo and e["id"]==int(ident))
+    if tipo=="way":
+        ids = set(principal["nodes"])
+    else:
+        exteriores = {m["ref"] for m in principal["members"] if m["type"]=="way" and m["role"] in ("outer","")}
+        ids = {i for e in datos if e["type"]=="way" and e["id"] in exteriores for i in e["nodes"]}
+    nodos = [e for e in datos if e["type"]=="node" and e["id"] in ids]
+    if not nodos:
+        raise ValueError("Geometría vacía")
+    def centro(campo):
+        valores = [n[campo] for n in nodos]
+        return (min(valores)+max(valores))/2
+    return centro("lat"),centro("lon"),"https://www.openstreetmap.org/"+objeto
+
+
+def extraer_sedes(partidos):
+    filas = []
+    for nombre in partidos.estadio.unique():
+        try:
+            lat,lon,url = coordenadas(nombre)
+            estado = "Localizado"
+        except (URLError,ValueError,KeyError,StopIteration) as exc:
+            lat,lon,url,estado = None,None,None,str(exc)
+        filas.append((nombre,lat,lon,url,estado))
+    return pd.DataFrame(filas,columns=["estadio","latitud","longitud","url_osm","estado"])
+
+
+def cargar_partidos(ruta):
     tabla = pd.read_excel(ruta)
-    faltan = set(columnas) - set(tabla)
-    if faltan:
-        raise ValueError(f"Faltan columnas en {ruta.name}: {', '.join(sorted(faltan))}")
-    if tabla.empty:
-        raise ValueError(f"{ruta.name} está vacío.")
+    for c in ("estadio","ronda"):
+        tabla[c] = tabla[c].astype("string").str.strip()
+        if tabla[c].fillna("").eq("").any():
+            raise ValueError(f"Faltan valores en {c}")
+    if tabla.index_partido.isna().any() or tabla.index_partido.duplicated().any():
+        raise ValueError("Revisa los identificadores de partido.")
+    marcadores = tabla[["marcador_local","marcador_visitante"]].apply(pd.to_numeric)
+    if marcadores.isna().any().any() or ((marcadores<0)|(marcadores%1!=0)).any().any():
+        raise ValueError("Marcadores incompletos o inválidos")
+    tabla["goles"] = marcadores.sum(axis=1).astype(int)
     return tabla
 
 
-def guardar_excel(tabla, ruta):
-   
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    temporal = ruta.with_suffix(".tmp.xlsx")
-    tabla.to_excel(temporal, index=False)
-    temporal.replace(ruta)
+def resumen_sedes(tabla,sedes,ronda):
+    vista = tabla if ronda=="Todas" else tabla[tabla.ronda.eq(ronda)]
+    resumen = vista.groupby("estadio",as_index=False).agg(partidos=("index_partido","size"),goles=("goles","sum"))
+    return resumen.merge(sedes,on="estadio",how="left",validate="one_to_one")
 
 
-class Pausa(Exception):
-    """La consulta es reanudable por cuota, red o credenciales."""
+def graficos(df):
+    meses,clasif,paises,historia,texto = estadisticas(df)
+    ancho = paises.div(paises.sum(axis=1),axis=0)*100
+    hist = px.bar(historia,x="Mundial",y="Mínimo (%)",text_auto=".1f",hover_data=["Convocados","Cinco ligas","Máximo (%)"],
+                  title="Cuota de las cinco ligas entre los convocados")
+    hist.update_xaxes(type="category")
+    return [
+        px.bar(x=meses.index,y=meses.values,labels={"x":"Mes de nacimiento","y":"Convocados"},title="Nacimientos por mes"),
+        px.bar(x=clasif.index,y=clasif.values,text_auto=True,labels={"x":"Liga","y":"Convocados"},title="Representación de las cinco grandes ligas"),
+        px.bar(ancho,orientation="h",labels={"value":"Convocados (%)","seleccion":"Selección","liga":"Liga"},
+               height=1050,title="Composición de cada selección en la convocatoria"),hist],texto
 
 
-class Plan(Exception):
-    """Esta temporada o página no está incluida en el plan."""
+def mapa(tabla):
+    visibles = tabla.dropna(subset=["latitud","longitud"])
+    return px.scatter_map(visibles,lat="latitud",lon="longitud",size="partidos",color="goles",
+                          hover_name="estadio",hover_data=["partidos","goles"],size_max=34,
+                          color_continuous_scale="Viridis",center={"lat":36,"lon":-100},zoom=2.2,
+                          map_style="carto-positron",height=580,title="Estadios del Mundial 2026")
 
 
-class Consultas:
-    """Una conexión local y solicitudes en serie. La clave nunca entra en la caché."""
-
-    def __init__(self, limite=95):
-        SALIDA.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(SALIDA / "consultas.sqlite")
-        self.db.execute("CREATE TABLE IF NOT EXISTS cache (url TEXT PRIMARY KEY, datos TEXT)")
-        self.sesion = requests.Session()
-        self.sesion.headers.update({"User-Agent": AGENTE})
-        self.restantes = limite
-        self.ultima = {}
-        self.paradas = {}
-        self.nuevas = 0
-        self.restricciones = {}
-
-    def cerrar(self):
-        self.db.close()
-        self.sesion.close()
-
-    def get(self, url, parametros=None):
-        futbol = url.startswith(FUTBOL)
-        servicio = "futbol" if futbol else "osm"
-        consulta = requests.Request("GET", url, params=sorted((parametros or {}).items())).prepare().url
-        fila = self.db.execute("SELECT datos FROM cache WHERE url=?", (consulta,)).fetchone()
-        if fila:
-            return json.loads(fila[0])
-        if servicio in self.paradas:
-            raise Pausa(self.paradas[servicio])
-        cabeceras = {}
-        try:
-            if futbol:
-                if self.restantes <= 0:
-                    raise Pausa("Límite de consultas alcanzado. Repite el comando al renovar la cuota.")
-                token = os.getenv("API_FOOTBALL_KEY")
-                if not token:
-                    raise Pausa("Define API_FOOTBALL_KEY para descargar las fichas pendientes.")
-                cabeceras["x-apisports-key"] = token
-                self.restantes -= 1
-            # El mapa se genera con datos locales. Las consultas se limitan a la extracción.
-            intervalo = 6.2 if futbol else 1.1
-            espera = self.ultima.get(servicio, 0) + intervalo - time.monotonic()
-            if espera > 0:
-                time.sleep(espera)
-            self.ultima[servicio] = time.monotonic()
-            self.nuevas += 1
-            if futbol and self.nuevas % 10 == 0:
-                print(f"API-Football: {self.nuevas} consultas nuevas…", flush=True)
-            r = self.sesion.get(consulta, headers=cabeceras, timeout=30)
-            if r.status_code in (401, 403, 429):
-                raise Pausa(f"{servicio}: HTTP {r.status_code}. Revisa acceso, cuota o ritmo de consultas.")
-            r.raise_for_status()
-            datos = r.json()
-            if futbol:
-                saldo = r.headers.get("x-ratelimit-requests-remaining", "")
-                if saldo.isdigit():
-                    self.restantes = min(self.restantes, int(saldo))
-                errores = datos.get("errors")
-                if errores:
-                    mensaje = str(errores)
-                    if any(t in mensaje.lower() for t in ("free plan", "free plans", "subscription", "access to this season")):
-                        raise Plan(mensaje)
-                    raise Pausa(f"API-Football: {mensaje}")
-                if not isinstance(datos.get("response"), list):
-                    raise Pausa("API-Football devolvió una respuesta inesperada.")
-        except (requests.RequestException, ValueError, Pausa) as exc:
-            self.paradas[servicio] = str(exc)
-            raise Pausa(str(exc)) from exc
-        with self.db:
-            self.db.execute("INSERT OR REPLACE INTO cache VALUES (?, ?)", (consulta, json.dumps(datos)))
-        return datos
+def minutos_grupo(df):
+    """Cuenta las apariciones del Excel del curso según el club de inscripción."""
+    ruta = next((BASE/n for n in ("jugadoresWC26.xlsx","jugadoresWC2026.xlsx") if (BASE/n).is_file()), None)
+    if ruta is None:
+        return None
+    jugadores = pd.read_excel(ruta)
+    clubes = df.groupby("club").liga.unique()
+    mapa_clubes = {normalizar(c):ligas[0] for c,ligas in clubes.items() if c and len(ligas)==1}
+    jugadores["liga"] = jugadores.club_jugador.map(lambda c:mapa_clubes.get(normalizar(c),"Sin determinar"))
+    minutos = pd.to_numeric(jugadores.minutos_jugados,errors="coerce")
+    jugadores["con_minutos"] = (minutos>0).astype("Int64").mask(minutos.isna())
+    return jugadores
 
 
-# Nombres del Excel que pueden aparecer de otra forma en API-Football.
-EQUIVALENCIAS = {
-    "ir iran": "Iran", "turkiye": "Turkey", "czechia": "Czech Republic",
-    "cote d ivoire": "Ivory Coast", "cabo verde": "Cape Verde Islands",
-    "cape verde": "Cape Verde Islands", "congo dr": "Congo DR",
-    "dr congo": "Congo DR", "united states": "USA", "korea republic": "South Korea",
-    "bosnia herzegovina": "Bosnia and Herzegovina", "curacao": "Curacao",
-}
+def apariciones(codigo,temporada,token):
+    """Una consulta por competición. Solo cuentan titulares y cambios en partidos finalizados."""
+    registros = set()
+    completos = 0
+    if not token:
+        return registros,0,"Falta token"
+    url = f"https://api.football-data.org/v4/competitions/{codigo}/matches?season={temporada}"
+    try:
+        partidos = json.loads(descargar(url,token))["matches"]
+        for partido in partidos:
+            if partido.get("status")!="FINISHED":
+                continue
+            for lado in ("homeTeam","awayTeam"):
+                equipo = partido[lado]
+                for persona in equipo.get("lineup") or []:
+                    if persona.get("id"):
+                        registros.add((persona["id"],persona["name"],equipo["name"]))
+            for cambio in partido.get("substitutions") or []:
+                for campo in ("playerIn","playerOut"):
+                    p = cambio.get(campo) or {}
+                    if p.get("id"):
+                        registros.add((p["id"],p["name"],cambio["team"]["name"]))
+            if all(len(partido[lado].get("lineup") or [])==11 for lado in ("homeTeam","awayTeam")):
+                completos += 1
+        return registros,completos,f"{len(partidos)} partidos devueltos"
+    except (URLError,KeyError,ValueError) as exc:
+        return registros,completos,str(exc)
 
 
-def pais(nombre):
-    limpio = clave(nombre)
-    return clave(EQUIVALENCIAS.get(limpio, limpio))
+def cruce_apariciones(token,plantillas):
+    mundial,partidos,estado = apariciones("WC",2026,token)
+    ids_wc = {p[0] for p in mundial}
+    resumen = []
+    detalle = []
+    for codigo,(liga,_,_) in LIGAS.items():
+        jugadores,cubiertos,info = apariciones(codigo,2025,token)
+        listado = plantillas[plantillas.liga==liga]
+        ids = {p[0] for p in jugadores} | set(listado.id_api)
+        for pid,nombre,club in sorted(jugadores):
+            detalle.append((liga,pid,nombre,club,pid in ids_wc))
+        resumen.append((liga,len(ids),len(ids & ids_wc) if ids and ids_wc else None,cubiertos,partidos,info,estado))
+    pd.DataFrame(detalle,columns=["liga","id","nombre","club","aparicion_mundial_confirmada"]).to_csv(
+        OUT/"apariciones_ligas_api.csv",index=False)
+    return pd.DataFrame(resumen,columns=["liga","jugadores_distintos_API","mundialistas_confirmados",
+        "partidos_liga_con_ambos_onces","partidos_mundial_con_ambos_onces","consulta_liga","consulta_mundial"])
 
 
-def paginas(api, recurso, **filtros):
-    """Cada página de /players contiene las fichas de varios futbolistas."""
-    pagina = 1
-    while True:
-        llave = (recurso, filtros.get("season"))
-        if pagina >= api.restricciones.get(llave, float("inf")):
-            raise Plan("La cuenta ya ha indicado el límite para esta temporada o página.")
-        try:
-            datos = api.get(FUTBOL + recurso, dict(filtros, page=pagina))
-        except Plan as exc:
-            # El acceso a una temporada o al nº de página es común a estos lotes.
-            aviso = str(exc).lower()
-            if recurso == "players" and ("page" in aviso or "season" in aviso):
-                api.restricciones[llave] = pagina
-            raise
-        yield from datos["response"]
-        if pagina >= int(datos["paging"]["total"]):
-            break
-        pagina += 1
+def preparar():
+    OUT.mkdir(exist_ok=True)
+    df,plantillas,fuentes = analizar(os.getenv("FOOTBALL_DATA_TOKEN"))
+    cruce_apariciones(os.getenv("FOOTBALL_DATA_TOKEN"),plantillas).to_csv(OUT/"cruce_api.csv",index=False)
+    grupo = minutos_grupo(df)
+    if grupo is not None:
+        grupo.to_csv(OUT/"jugadores_grupo.csv",index=False)
+    df.to_csv(OUT/"convocados.csv",index=False)
+    plantillas.to_csv(OUT/"plantillas_api.csv",index=False)
+    fuentes.to_csv(OUT/"cobertura_api.csv",index=False)
+    figuras,texto = graficos(df)
+    for i,figura in enumerate(figuras,1):
+        figura.write_html(OUT/f"grafico_{i}.html")
+    (OUT/"conclusiones.txt").write_text("\n\n".join(texto), encoding="utf-8")
+    print(*texto,sep="\n")
+    print(fuentes.to_string(index=False))
+    ruta = BASE/"partidosWC26.xlsx"
+    if ruta.is_file():
+        partidos = cargar_partidos(ruta)
+        sedes = extraer_sedes(partidos)
+        sedes.to_excel(OUT/"estadios.xlsx",index=False)
+        print(f"Sedes localizadas: {sedes.latitud.notna().sum()}/{len(sedes)}")
+    else:
+        print("Para el mapa, coloca partidosWC26.xlsx junto al script y vuelve a ejecutar.")
 
 
-def nombres_ficha(ficha):
-    primero = clave(ficha.get("firstname")).split()
-    ultimo = clave(ficha.get("lastname")).split()
-    nombres = {clave(ficha.get("name")), " ".join(primero + ultimo)}
-    if primero and ultimo:
-        #
-        nombres.update({" ".join(primero + ultimo[:1]), primero[0] + " " + ultimo[0],
-                        " ".join(primero[:1] + ultimo)})
-    corto = clave(ficha.get("name")).split()
-    if primero and len(corto) == 1:
-  
-        nombres.update({" ".join(primero + corto), primero[0] + " " + corto[0]})
-    return nombres - {""}
-
-
-def indices_lote(registros, indice, seleccion=None):
-    for registro in registros:
-        ficha = registro["player"]
-        equipos = [seleccion] if seleccion else [
-            e["team"]["name"] for e in registro.get("statistics", []) if e.get("team", {}).get("name")
-        ]
-        for equipo in equipos:
-            for nombre in nombres_ficha(ficha):
-                indice.setdefault((pais(equipo), nombre), {}).setdefault(ficha["id"], ficha)
-
-
-def equipo_id(api, seleccion):
-    buscado = EQUIVALENCIAS.get(clave(seleccion), seleccion)
-    respuesta = api.get(FUTBOL + "teams", {"search": buscado})
-    ids = {r["team"]["id"] for r in respuesta["response"]
-           if r["team"].get("national") and pais(r["team"]["name"]) == pais(seleccion)}
-    return ids.pop() if len(ids) == 1 else None
-
-
-def perfil_individual(api, nombre, seleccion):
-    """Busca por apellido y verifica el nombre y la selección antes de asignar."""
-    palabras = nombre.split()
-    if not palabras or len(palabras[-1]) < 4:
-        return None, "Revisar nombre corto o aportar ID"
-    opciones = {}
-    for registro in paginas(api, "players/profiles", search=palabras[-1]):
-        ficha = registro["player"]
-        if nombre in nombres_ficha(ficha) and pais(ficha.get("nationality")) == pais(seleccion):
-            opciones[ficha["id"]] = ficha
-    if len(opciones) == 1:
-        return next(iter(opciones.values())), "Perfil por apellido y selección"
-    return None, "Coincidencia ambigua" if opciones else "Sin coincidencia segura"
-
-
-def medida(valor, unidad):
-    patron = rf"(\d+(?:[.,]\d+)?)\s*(?:{unidad})?"
-    coincidencia = re.fullmatch(patron, str(valor or "").strip(), flags=re.I)
-    if coincidencia:
-        numero = float(coincidencia[1].replace(",", "."))
-        if numero > 0:
-            return numero
-    return None
-
-
-
-
-def nombre_consulta(fila):
-    nombre = clave(fila.nombre_jugador)
-    if nombre == "mc":
-        llave = (pais(fila.seleccion_nacional), clave(getattr(fila, "club_jugador", "")))
-        return clave(NOMBRES_MC.get(llave, nombre))
-    palabras = nombre.split()
-    if len(palabras) >= 3 and palabras[-1] == palabras[-2]:
-        return " ".join(palabras[:-1])
-    return nombre
-
-
-def identificar(tabla, indice, api):
-    resultados = []
-    for fila in tabla.itertuples(index=False):
-        nombre, seleccion = nombre_consulta(fila), fila.seleccion_nacional
-        opciones = indice.get((pais(seleccion), nombre), {})
-        ficha = None
-        manual = getattr(fila, "id_api", None)
-        try:
-            if pd.notna(manual):
-                if not re.fullmatch(r"[1-9]\d*(?:\.0)?", str(manual)):
-                    estado = "ID manual inválido"
-                else:
-                    numero = int(float(manual))
-                    registros = api.get(FUTBOL + "players/profiles", {"player": numero})["response"]
-                    ficha = next((r["player"] for r in registros if r["player"]["id"] == numero), None)
-                    estado = "ID revisado por el equipo" if ficha else "ID manual sin ficha"
-            elif len(nombre) < 3:
-                estado = "Revisar nombre corto o aportar ID"
-            elif len(opciones) == 1:
-                ficha = next(iter(opciones.values()))
-                estado = "Ficha de la selección"
-            elif opciones:
-                estado = "Coincidencia ambigua"
+def panel():
+    import streamlit as st
+    st.set_page_config(page_title="Mundial 2026",layout="wide")
+    st.title("Mundial 2026 · Convocados, ligas y estadios")
+    if not (OUT/"convocados.csv").exists():
+        st.info("Primero ejecuta python Bloque_4.py desde la carpeta del proyecto.")
+        return
+    df = pd.read_csv(OUT/"convocados.csv",parse_dates=["fecha"])
+    figuras,texto = graficos(df)
+    jug,lig,sed = st.tabs(["Nacimientos","Cinco grandes ligas","Estadios"])
+    with jug:
+        st.plotly_chart(figuras[0])
+        st.write(texto[0])
+    with lig:
+        st.plotly_chart(figuras[1])
+        st.write(texto[1])
+        distrib = estadisticas(df)[2]
+        seleccion = st.selectbox("Ver recuento de una selección",distrib.index)
+        st.dataframe(distrib.loc[[seleccion]])
+        mayores = distrib.loc[seleccion]
+        st.write(f"{seleccion}: {', '.join(mayores.index[mayores.eq(mayores.max())])} encabeza la distribución con {mayores.max()} convocados.")
+        st.plotly_chart(figuras[2])
+        st.plotly_chart(figuras[3])
+        st.write(texto[2])
+        st.caption("Club declarado al inscribirse en el Mundial. Referencia europea: temporada 2025/26. "
+                   "Las plantillas disponibles en la API pueden ser parciales o diferir por fichajes.")
+        if (OUT/"jugadores_grupo.csv").is_file():
+            grupo = pd.read_csv(OUT/"jugadores_grupo.csv")
+            st.subheader("¿Cuántos llegaron a jugar según el Excel del grupo?")
+            conteo = grupo.groupby("liga").con_minutos.agg(convocados="size",con_minutos="sum")
+            st.dataframe(conteo)
+            st.caption(f"Filas sin minutos informados: {grupo.con_minutos.isna().sum()}.")
+        st.subheader("Participación confirmada por football-data.org")
+        st.dataframe(pd.read_csv(OUT/"cruce_api.csv"),hide_index=True)
+        st.caption("Cruce por ID entre futbolistas de las ligas y titulares o sustituciones del Mundial. "
+                   "Con cobertura parcial, el recuento es un mínimo. Un hueco indica datos insuficientes. "
+                   "Un jugador con dos ligas puede aparecer en ambas en esta tabla.")
+        with st.expander("Cobertura del cruce directo de la API y fuentes por liga"):
+            st.dataframe(pd.read_csv(OUT/"cobertura_api.csv"))
+            jugadores = pd.read_csv(OUT/"plantillas_api.csv")
+            if len(jugadores):
+                st.dataframe(jugadores.drop_duplicates(["liga","id_api"]).groupby("liga").agg(
+                    jugadores_API=("id_api","size"),coincidencias_seguras=("coincide_convocado","sum")))
             else:
-                ficha, estado = perfil_individual(api, nombre, seleccion)
-        except Pausa:
-            estado = "Pendiente de consulta"
-        except Plan:
-            estado = "Búsqueda limitada por el plan"
-        resultados.append((ficha, estado))
-    # Un mismo ID no debe representar dos filas de la plantilla.
-    ids = pd.Series([f["id"] if f else None for f, _ in resultados], dtype="Int64")
-    repetidos = set(ids[ids.notna() & ids.duplicated(keep=False)].tolist())
-    return [(None, "ID repetido entre filas: revisar") if f and f["id"] in repetidos else (f, e)
-            for f, e in resultados]
+                st.write("Sin plantillas API disponibles. El recuento por club usa la convocatoria FIFA y los calendarios históricos.")
+    with sed:
+        ruta = BASE/"partidosWC26.xlsx"
+        if not ruta.exists() or not (OUT/"estadios.xlsx").exists():
+            st.info("Coloca partidosWC26.xlsx junto al script y ejecuta python Bloque_4.py para preparar el mapa.")
+            return
+        partidos = cargar_partidos(ruta)
+        sedes = pd.read_excel(OUT/"estadios.xlsx")
+        ronda = st.selectbox("Ronda",["Todas",*partidos.ronda.unique()])
+        vista = resumen_sedes(partidos,sedes,ronda)
+        st.write(f"{vista.partidos.sum()} partidos · {vista.goles.sum()} goles, excluidas las tandas.")
+        if vista.latitud.isna().any():
+            st.warning("Sedes pendientes: "+", ".join(vista.loc[vista.latitud.isna(),"estadio"]))
+        if vista.latitud.notna().any():
+            st.plotly_chart(mapa(vista))
+        st.caption("Área: partidos. Color: goles. Coordenadas © OpenStreetMap contributors (ODbL). Fondo © CARTO y OpenStreetMap.")
+        st.dataframe(vista)
 
 
-def jugadores(archivo, limite, temporada):
-    tabla = leer_excel(archivo, ["nombre_jugador", "seleccion_nacional"])
-    if tabla["seleccion_nacional"].isna().any():
-        raise ValueError("Completa la selección nacional de cada fila antes de consultar.")
-    indice = {}
-    api = Consultas(limite)
-    try:
-
-        try:
-            indices_lote(paginas(api, "players", league=1, season=2026), indice)
-        except Plan:
-            print("El plan limita el lote del Mundial. Se aprovecharán los lotes por selección.")
-        except Pausa:
-            pass
-     
-        for seleccion, grupo in tabla.groupby("seleccion_nacional", sort=False):
-            if all((pais(seleccion), nombre_consulta(f)) in indice for f in grupo.itertuples()):
-                continue
-            try:
-                equipo = equipo_id(api, seleccion)
-                if equipo:
-                    lote = paginas(api, "players", team=equipo, season=temporada)
-                    indices_lote(lote, indice, seleccion)
-            except Plan:
-                continue
-            except Pausa:
-                continue
-       
-        resultados = identificar(tabla, indice, api)
-        if api.paradas:
-            print(*api.paradas.values(), sep="\n")
-        print(f"Consultas nuevas: {api.nuevas}")
-    finally:
-        api.cerrar()
-
-    fichas = [f or {} for f, _ in resultados]
-    tabla["nombre_consulta"] = [nombre_consulta(f) for f in tabla.itertuples()]
-    tabla["id_api_resuelto"] = pd.array([f.get("id") for f in fichas], dtype="Int64")
-    tabla["fecha_nacimiento"] = pd.to_datetime(
-        [(f.get("birth") or {}).get("date") for f in fichas], format="%Y-%m-%d", errors="coerce"
-    )
-    tabla["altura_jugador"] = [medida(f.get("height"), "cm") for f in fichas]
-    tabla["peso_jugador"] = [medida(f.get("weight"), "kg") for f in fichas]
-    tabla["estado_ficha"] = [estado for _, estado in resultados]
-    tabla["datos_ausentes"] = tabla[CAMPOS].isna().apply(
-        lambda fila: ", ".join(fila.index[fila]), axis=1
-    )
-    guardar_excel(tabla, FICHAS)
-    print(f"{FICHAS} · {len(tabla)} filas · {tabla.fecha_nacimiento.notna().sum()} fechas disponibles")
-    print(tabla.estado_ficha.value_counts().to_string())
-
-
-def excel_jugadores():
-    corto = DATOS / "jugadoresWC26.xlsx"
-    largo = DATOS / "jugadoresWC2026.xlsx"
-    return largo if largo.exists() and not corto.exists() else corto
-
-
-MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
-
-
-def distribucion(jugadores_df):
-    fechas = pd.to_datetime(jugadores_df["fecha_nacimiento"], errors="coerce")
-    recuento = fechas.dt.month.value_counts().reindex(range(1, 13), fill_value=0)
-    conocidos, total = int(recuento.sum()), len(fechas)
-    resumen = pd.DataFrame({"mes": MESES, "jugadores": recuento.to_numpy()})
-    resumen["porcentaje"] = 100 * resumen.jugadores / conocidos if conocidos else 0.0
-    if not conocidos:
-        return resumen, f"Hay 0 fechas válidas en {total} filas. Aún no se pueden comparar los meses."
-    t1 = int(recuento.iloc[:3].sum())
-    t4 = int(recuento.iloc[9:].sum())
-    comparacion = "más que" if t1 > t4 else "menos que" if t1 < t4 else "igual que"
-    lideres = ", ".join(resumen.loc[resumen.jugadores.eq(recuento.max()), "mes"])
-    texto = (
-        f"Hay fecha para {conocidos} de {total} jugadores ({100*conocidos/total:.1f} %). "
-        f"De ellos, {t1} nacieron de enero a marzo ({100*t1/conocidos:.1f} %), "
-        f"{comparacion} de octubre a diciembre ({t4}, {100*t4/conocidos:.1f} %). "
-        f"Máximo mensual: {lideres} ({int(recuento.max())}). "
-        "La distribución describe a los convocados con fecha conocida. Para atribuir una ventaja "
-        "deportiva al mes de nacimiento harían falta una población de comparación y una medida de éxito."
-    )
-    return resumen, texto
-
-
-def grafico_meses(resumen):
-    import plotly.express as px
-
-    figura = px.bar(resumen, x="mes", y="jugadores", text="jugadores",
-                    hover_data={"porcentaje": ":.1f"}, category_orders={"mes": MESES},
-                    labels={"mes": "Mes de nacimiento", "jugadores": "Jugadores",
-                            "porcentaje": "% de fechas conocidas"},
-                    title="¿En qué meses nacieron los convocados del Mundial?",
-                    color_discrete_sequence=["#12676b"], template="plotly_white")
-    figura.update_traces(textposition="outside", cliponaxis=False)
-    figura.update_yaxes(rangemode="tozero")
-    return figura
-
-
-def nacimientos(archivo):
-    tabla = leer_excel(archivo, ["fecha_nacimiento"])
-    resumen, lectura = distribucion(tabla)
-    SALIDA.mkdir(parents=True, exist_ok=True)
-    grafico_meses(resumen).write_html(SALIDA / "nacimientos.html", include_plotlyjs=True)
-    (SALIDA / "conclusion_nacimientos.txt").write_text(lectura + "\n", encoding="utf-8")
-    print(lectura)
-    print(f"Gráfico: {SALIDA / 'nacimientos.html'}")
-
-def principal():
-    parser = argparse.ArgumentParser(description="Mundial 2026 · Bloque 4")
-    comandos = parser.add_subparsers(dest="comando", required=True)
-    fichas = comandos.add_parser("jugadores", help="Completar el Excel con API-Football")
-    fichas.add_argument("--archivo", type=Path, default=excel_jugadores())
-    fichas.add_argument("--limite", type=int, choices=range(101), metavar="0..100", default=95,
-                        help="Máximo de peticiones nuevas en esta ejecución (por defecto 95)")
-    fichas.add_argument("--temporada-apoyo", type=int, default=2024,
-                        help="Temporada por selección disponible en tu plan (por defecto 2024)")
-
-    meses = comandos.add_parser("nacimientos", help="Gráfico mensual y conclusión")
-    meses.add_argument("--archivo", type=Path, default=FICHAS)
-
-    args = parser.parse_args()
-    if args.comando == "jugadores":
-        jugadores(args.archivo, args.limite, args.temporada_apoyo)
-    elif args.comando == "nacimientos":
-        nacimientos(args.archivo)
-
-if __name__ == "__main__":
-    try:
-        principal()
-    except (ValueError, OSError, sqlite3.Error) as error:
-        sys.exit(f"Error: {error}")
+if __name__=="__main__":
+    from streamlit.runtime.scriptrunner import get_script_run_ctx
+    if get_script_run_ctx(suppress_warning=True):
+        panel()
+    else:
+        preparar()
