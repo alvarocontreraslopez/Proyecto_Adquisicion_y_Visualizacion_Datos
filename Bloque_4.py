@@ -1,5 +1,8 @@
+"""Bloque 4 · Mundial 2026. Ejecutar desde la carpeta de este archivo.
 
-
+Usa «python Bloque_4.py --help» para consultar los comandos disponibles.
+Las respuestas válidas se guardan en SQLite para poder continuar otro día.
+"""
 
 import argparse
 import json
@@ -46,7 +49,7 @@ def leer_excel(ruta, columnas):
 
 
 def guardar_excel(tabla, ruta):
-   
+    # Solo reemplazamos la salida cuando se ha escrito el libro completo.
     ruta.parent.mkdir(parents=True, exist_ok=True)
     temporal = ruta.with_suffix(".tmp.xlsx")
     tabla.to_excel(temporal, index=False)
@@ -174,12 +177,12 @@ def nombres_ficha(ficha):
     ultimo = clave(ficha.get("lastname")).split()
     nombres = {clave(ficha.get("name")), " ".join(primero + ultimo)}
     if primero and ultimo:
-        #
+        # El Excel suele usar todos los nombres y solo el primer apellido.
         nombres.update({" ".join(primero + ultimo[:1]), primero[0] + " " + ultimo[0],
                         " ".join(primero[:1] + ultimo)})
     corto = clave(ficha.get("name")).split()
     if primero and len(corto) == 1:
-  
+        # En el Excel español aparecen formas como «Pedro Pedri».
         nombres.update({" ".join(primero + corto), primero[0] + " " + corto[0]})
     return nombres - {""}
 
@@ -228,6 +231,17 @@ def medida(valor, unidad):
     return None
 
 
+# Los siete «Mc» se distinguen por selección y club de inscripción.
+# Contraste: FIFA, Squad Lists 2026 (Escocia, EE. UU. y Nueva Zelanda).
+NOMBRES_MC = {
+    ("scotland", "ssc napoli"): "Scott McTominay",
+    ("scotland", "aston villa fc"): "John McGinn",
+    ("scotland", "norwich city fc"): "Kenny McLean",
+    ("scotland", "gnk dinamo zagreb"): "Scott McKenna",
+    ("usa", "juventus fc"): "Weston McKennie",
+    ("usa", "toulouse fc"): "Mark McKenzie",
+    ("new zealand", "silkeborg if"): "Callum McCowatt",
+}
 
 
 def nombre_consulta(fila):
@@ -285,14 +299,15 @@ def jugadores(archivo, limite, temporada):
     indice = {}
     api = Consultas(limite)
     try:
-
+        # 1. Mundial completo por páginas. Una ficha ya incluye las tres variables.
         try:
             indices_lote(paginas(api, "players", league=1, season=2026), indice)
         except Plan:
             print("El plan limita el lote del Mundial. Se aprovecharán los lotes por selección.")
         except Pausa:
             pass
-     
+        # 2. Una temporada admitida permite recuperar muchas fichas en cada consulta.
+        # El Excel de 2026 determina los convocados; la temporada auxiliar solo aporta perfiles.
         for seleccion, grupo in tabla.groupby("seleccion_nacional", sort=False):
             if all((pais(seleccion), nombre_consulta(f)) in indice for f in grupo.itertuples()):
                 continue
@@ -305,7 +320,7 @@ def jugadores(archivo, limite, temporada):
                 continue
             except Pausa:
                 continue
-       
+        # 3. Solo los pendientes requieren búsquedas específicas; el apellido se reutiliza.
         resultados = identificar(tabla, indice, api)
         if api.paradas:
             print(*api.paradas.values(), sep="\n")
@@ -385,6 +400,117 @@ def nacimientos(archivo):
     print(lectura)
     print(f"Gráfico: {SALIDA / 'nacimientos.html'}")
 
+
+SEDES = SALIDA / "estadios.xlsx"
+PARTIDOS = DATOS / "partidosWC26.xlsx"
+PAISES_SEDE = {"mex": "mx", "mx": "mx", "mexico": "mx", "can": "ca", "ca": "ca",
+               "canada": "ca", "usa": "us", "us": "us", "united states": "us",
+               "united states of america": "us", "estados unidos": "us"}
+ALIAS_SEDE = {
+    "estadio azteca": ["Estadio Banorte", "Estadio Azteca"],
+    "estadio akron": ["Estadio Akron", "Estadio Omnilife"],
+    "arrowhead stadium": ["Arrowhead Stadium", "GEHA Field at Arrowhead Stadium"],
+    "estadio bbva": ["Estadio BBVA", "Estadio BBVA Bancomer"],
+    "nrg stadium": ["NRG Stadium", "Reliant Stadium"],
+    "bc place": ["BC Place", "BC Place Stadium"],
+}
+
+
+def buscar_sede(api, rotulo, ciudad, codigo):
+    # En el Excel figura, por ejemplo, «Toronto Stadium (BMO Field)».
+    parentesis = re.search(r"\(([^()]+)\)\s*$", rotulo)
+    local = parentesis[1].strip() if parentesis else rotulo
+    nombres = list(dict.fromkeys([local, *ALIAS_SEDE.get(clave(local), []),
+                                 rotulo.split("(")[0].strip()]))
+    esperados = {clave(n) for n in nombres}
+    base = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org").rstrip("/")
+    for nombre in nombres:
+        consultas = [f"{nombre}, {ciudad}", nombre] if ciudad else [nombre]
+        for consulta in consultas:
+            datos = api.get(base + "/search", {
+                "q": consulta, "format": "jsonv2", "addressdetails": 1, "namedetails": 1,
+                "countrycodes": codigo, "limit": 6,
+            })
+            candidatos = {}
+            for lugar in datos:
+                if lugar.get("type") != "stadium":
+                    continue
+                if lugar.get("address", {}).get("country_code", "") not in codigo.split(","):
+                    continue
+                etiquetas = [lugar.get("name", ""), *(lugar.get("namedetails") or {}).values()]
+                variantes = {clave(n) for etiqueta in etiquetas for n in str(etiqueta).split(";")}
+                if not esperados.intersection(variantes):
+                    continue
+                tipo, oid = lugar.get("osm_type"), lugar.get("osm_id")
+                if tipo not in ("node", "way", "relation") or not oid:
+                    continue
+                lat, lon = float(lugar["lat"]), float(lugar["lon"])
+                if not (14 <= lat <= 74 and -170 <= lon <= -50):
+                    continue
+                candidatos[(tipo, oid)] = (lat, lon, f"https://www.openstreetmap.org/{tipo}/{oid}")
+            if len(candidatos) == 1:
+                return (*next(iter(candidatos.values())), "Localizado")
+            if len(candidatos) > 1:
+                return None, None, None, "Varios recintos posibles"
+    return None, None, None, "Sin coincidencia de estadio"
+
+
+def nombres_osm(api, enlaces):
+    """La API OSM v0.6 lee varios objetos de un mismo tipo en una petición."""
+    nombres = {}
+    for tipo in ("node", "way", "relation"):
+        prefijo = f"https://www.openstreetmap.org/{tipo}/"
+        ids = [enlace.split("/")[-1] for enlace in enlaces if enlace and enlace.startswith(prefijo)]
+        if not ids:
+            continue
+        plural = tipo + "s"
+        datos = api.get(f"https://api.openstreetmap.org/api/0.6/{plural}.json", {plural: ",".join(ids)})
+        for objeto in datos.get("elements", []):
+            nombres[prefijo + str(objeto["id"])] = objeto.get("tags", {}).get("name")
+    return nombres
+
+
+def estadios(archivo):
+    datos = leer_excel(archivo, ["estadio"])
+    # Se consulta cada sede una vez, aunque haya acogido varios partidos.
+    for campo in ("ciudad_partido", "pais_partido"):
+        if campo not in datos:
+            datos[campo] = ""
+    sedes = datos[["estadio", "ciudad_partido", "pais_partido"]].fillna("").copy()
+    for campo in sedes:
+        sedes[campo] = sedes[campo].astype(str).str.strip()
+    sedes["pais_partido"] = sedes.pais_partido.str.upper()
+    sedes = sedes.drop_duplicates().reset_index(drop=True)
+    if sedes.estadio.eq("").any() or sedes.estadio.duplicated().any():
+        raise ValueError("Revisa los estadios vacíos o asociados a dos ciudades o países.")
+    registros = []
+    api = Consultas()
+    try:
+        for fila in sedes.itertuples(index=False):
+            codigo = PAISES_SEDE.get(clave(fila.pais_partido), "us,ca,mx" if not fila.pais_partido else "")
+            try:
+                if codigo:
+                    ubicacion = buscar_sede(api, fila.estadio, fila.ciudad_partido, codigo)
+                else:
+                    ubicacion = (None, None, None, "País sin identificar")
+            except Pausa:
+                ubicacion = (None, None, None, "Pendiente de consulta")
+            registros.append(ubicacion)
+            print(f"{fila.estadio}: {ubicacion[-1]}", flush=True)
+        try:
+            oficiales = nombres_osm(api, [registro[2] for registro in registros])
+        except Pausa:
+            oficiales = {}
+        if api.paradas:
+            print(*api.paradas.values(), sep="\n")
+    finally:
+        api.cerrar()
+    sedes[["latitud", "longitud", "url_osm", "estado_sede"]] = pd.DataFrame(registros)
+    sedes["nombre_osm"] = sedes.url_osm.map(oficiales)
+    sedes["fuente"] = "© OpenStreetMap contributors · ODbL"
+    guardar_excel(sedes, SEDES)
+    print(f"{SEDES} · {sedes.latitud.notna().sum()} de {len(sedes)} sedes localizadas")
+
 def principal():
     parser = argparse.ArgumentParser(description="Mundial 2026 · Bloque 4")
     comandos = parser.add_subparsers(dest="comando", required=True)
@@ -398,11 +524,16 @@ def principal():
     meses = comandos.add_parser("nacimientos", help="Gráfico mensual y conclusión")
     meses.add_argument("--archivo", type=Path, default=FICHAS)
 
+    sedes = comandos.add_parser("estadios", help="Localizar las sedes con OpenStreetMap")
+    sedes.add_argument("--archivo", type=Path, default=PARTIDOS)
+
     args = parser.parse_args()
     if args.comando == "jugadores":
         jugadores(args.archivo, args.limite, args.temporada_apoyo)
     elif args.comando == "nacimientos":
         nacimientos(args.archivo)
+    elif args.comando == "estadios":
+        estadios(args.archivo)
 
 if __name__ == "__main__":
     try:
