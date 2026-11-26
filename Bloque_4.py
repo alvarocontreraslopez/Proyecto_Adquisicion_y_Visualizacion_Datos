@@ -1,8 +1,4 @@
-"""Bloque 4 · Mundial 2026. Ejecutar desde la carpeta de este archivo.
 
-Usa «python Bloque_4.py --help» para consultar los comandos disponibles.
-Las respuestas válidas se guardan en SQLite para poder continuar otro día.
-"""
 
 import argparse
 import json
