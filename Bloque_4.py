@@ -1,4 +1,8 @@
 
+TOKEN_FOOTBALL_DATA = "e2d4e05508e34805a279adaea080d2fc"
+
+import argparse
+from getpass import getpass
 import hashlib
 import json
 import os
@@ -195,6 +199,8 @@ def estadisticas(df):
     return meses,clasificacion,por_pais,historia,texto
 
 
+# Identificadores estables de los recintos localizados en OpenStreetMap.
+# La posición se calcula desde la geometría devuelta por la API v0.6.
 SEDES = dict(zip(
     ["Estadio Azteca","Estadio Akron","BMO Field","SoFi Stadium","Gillette Stadium",
      "MetLife Stadium","Lincoln Financial Field","Lumen Field","Mercedes-Benz Stadium",
@@ -347,10 +353,10 @@ def cruce_apariciones(token,plantillas):
         "partidos_liga_con_ambos_onces","partidos_mundial_con_ambos_onces","consulta_liga","consulta_mundial"])
 
 
-def preparar():
+def preparar(token=None):
     OUT.mkdir(exist_ok=True)
-    df,plantillas,fuentes = analizar(os.getenv("FOOTBALL_DATA_TOKEN"))
-    cruce_apariciones(os.getenv("FOOTBALL_DATA_TOKEN"),plantillas).to_csv(OUT/"cruce_api.csv",index=False)
+    df,plantillas,fuentes = analizar(token)
+    cruce_apariciones(token,plantillas).to_csv(OUT/"cruce_api.csv",index=False)
     grupo = minutos_grupo(df)
     if grupo is not None:
         grupo.to_csv(OUT/"jugadores_grupo.csv",index=False)
@@ -441,4 +447,10 @@ if __name__=="__main__":
     if get_script_run_ctx(suppress_warning=True):
         panel()
     else:
-        preparar()
+        parser = argparse.ArgumentParser(description="Prepara los datos del Mundial 2026")
+        parser.add_argument("--token", help="Token de football-data.org (opcional)")
+        args = parser.parse_args()
+        token = args.token or TOKEN_FOOTBALL_DATA or os.getenv("FOOTBALL_DATA_TOKEN")
+        if not token:
+            token = getpass("Token de football-data.org (Enter para continuar solo con datos públicos): ")
+        preparar(token.strip())
