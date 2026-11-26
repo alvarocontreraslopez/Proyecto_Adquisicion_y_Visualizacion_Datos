@@ -1,10 +1,4 @@
-"""Mundial 2026 · Bloque 4 (V5). Ejecutar junto a partidosWC26.xlsx.
 
-Instalación: python -m pip install pandas openpyxl pymupdf plotly streamlit
-Dashboard: python -m streamlit run Bloque_4.py
-Extracción y análisis: python Bloque_4.py
-FOOTBALL_DATA_TOKEN permite consultar plantillas en football-data.org.
-"""
 import hashlib
 import json
 import os
@@ -201,8 +195,6 @@ def estadisticas(df):
     return meses,clasificacion,por_pais,historia,texto
 
 
-# Identificadores estables de los recintos localizados en OpenStreetMap.
-# La posición se calcula desde la geometría devuelta por la API v0.6.
 SEDES = dict(zip(
     ["Estadio Azteca","Estadio Akron","BMO Field","SoFi Stadium","Gillette Stadium",
      "MetLife Stadium","Lincoln Financial Field","Lumen Field","Mercedes-Benz Stadium",
