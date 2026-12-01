@@ -1,6 +1,6 @@
 
 
-# ► PARÁMETRO: token de football-data.org. Pégalo entre las comillas.
+
 TOKEN_FOOTBALL_DATA = "e2d4e05508e34805a279adaea080d2fc"
 
 import argparse
