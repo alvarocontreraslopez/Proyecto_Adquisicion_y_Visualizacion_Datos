@@ -1,21 +1,4 @@
-"""Bloque 4 · Mundial 2026: fecha de nacimiento, grandes ligas y estadios.
 
-Todos los datos se obtienen por API:
-  · football-data.org  -> convocados del Mundial, plantillas de los clubes de las
-                          cinco grandes ligas y partidos (alineaciones/cambios).
-  · OpenStreetMap v0.6 -> geometría de los estadios (latitud y longitud).
-
-Uso:
-    pip install pandas plotly streamlit openpyxl scipy
-    export FOOTBALL_DATA_TOKEN=<tu token>     # o bien:  --token <tu token>
-    python Bloque_4.py                        # descarga y prepara resultados_b4/
-    streamlit run Bloque_4.py                 # abre el panel interactivo
-    python Bloque_4.py --refrescar            # ignora la caché y vuelve a consultar
-
-Opcional, junto al script: partidosWC26.xlsx (mapa de estadios) y
-jugadoresWC2026.xlsx (minutos jugados del Bloque 1).
-El token NO debe escribirse en el código ni subirse al repositorio.
-"""
 
 import argparse
 from getpass import getpass
