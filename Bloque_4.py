@@ -1,5 +1,8 @@
 
 
+# ► PARÁMETRO: token de football-data.org. Pégalo entre las comillas.
+TOKEN_FOOTBALL_DATA = "e2d4e05508e34805a279adaea080d2fc"
+
 import argparse
 from getpass import getpass
 import hashlib
@@ -488,13 +491,14 @@ if __name__ == "__main__":
         panel()
     else:
         parser = argparse.ArgumentParser(description="Prepara los datos del Mundial 2026")
-        parser.add_argument("--token", help="Token de football-data.org (o variable FOOTBALL_DATA_TOKEN)")
+        parser.add_argument("--token", help="Token de football-data.org (sustituye a TOKEN_FOOTBALL_DATA)")
         parser.add_argument("--partidos", help="Excel con los partidos y sus estadios (por defecto partidosWC26.xlsx)")
         parser.add_argument("--refrescar", action="store_true", help="Ignora la caché y vuelve a consultar las APIs")
         args = parser.parse_args()
         if args.refrescar:
             shutil.rmtree(OUT / "cache", ignore_errors=True)
-        token = (args.token or os.getenv("FOOTBALL_DATA_TOKEN") or getpass("Token de football-data.org: ")).strip()
+        token = (args.token or TOKEN_FOOTBALL_DATA or os.getenv("FOOTBALL_DATA_TOKEN")
+                 or getpass("Token de football-data.org: ")).strip()
         if not token:
-            sys.exit("Se necesita un token de football-data.org (--token o variable FOOTBALL_DATA_TOKEN).")
+            sys.exit("Se necesita un token de football-data.org: escríbelo en TOKEN_FOOTBALL_DATA o usa --token.")
         preparar(token, args.partidos)
