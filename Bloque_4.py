@@ -31,7 +31,7 @@ MESES = "Ene Feb Mar Abr May Jun Jul Ago Sep Oct Nov Dic".split()
 DIAS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
 
-# ───────────────────────────── Descarga con caché ─────────────────────────────
+
 def descargar(url, token=None):
     """Descarga una URL y la guarda en caché (una por URL) para no repetir llamadas.
 
@@ -74,8 +74,6 @@ def normalizar(texto):
     ascii_ = unicodedata.normalize("NFKD", str(texto).casefold())
     return " ".join(re.findall("[a-z0-9]+", "".join(c for c in ascii_ if not unicodedata.combining(c))))
 
-
-# ─────────────────── Convocados y plantillas (football-data.org) ───────────────────
 def convocatoria(token):
     """Jugadores de las 48 selecciones del Mundial 2026 (una sola consulta)."""
     datos = api("/competitions/WC/teams?season=2026", token)
@@ -143,7 +141,7 @@ def analizar(token):
     return mundial, liga_por_id, fuentes, avisos
 
 
-# ───────────────────────────── Estadísticas y texto ─────────────────────────────
+
 def texto_nacimientos(meses, total):
     """Compara el primer y el último trimestre con una distribución uniforme."""
     n = int(meses.sum())
@@ -178,7 +176,7 @@ def estadisticas(df):
         columns=grandes + ["Otras ligas", "Sin determinar"], fill_value=0)
     meses = df.fecha.dt.month.value_counts().reindex(range(1, 13), fill_value=0)
     meses.index = MESES
-    # 2018 y 2022: datos del enunciado. 2026: recuento propio (mínimo y máximo si hay pendientes).
+
     historia = pd.DataFrame({"Mundial": ["2018", "2022", "2026"], "Convocados": [736, 831, total],
                              "Cinco ligas": [385, 417, cinco], "Pendientes": [0, 0, pendientes]})
     historia["Mínimo (%)"] = 100 * historia["Cinco ligas"] / historia.Convocados
@@ -200,9 +198,6 @@ def estadisticas(df):
     return meses, clasificacion, por_pais, historia, texto
 
 
-# ───────────────────────────── Estadios (OpenStreetMap) ─────────────────────────────
-# La API v0.6 no busca por nombre: se consultan por identificador. Para cada recinto
-# se guarda el ID de OSM y la posición aproximada, que sirve para validar el ID.
 _SEDES = [
     ("Estadio Azteca", "way/4758704", 19.303, -99.150),
     ("Estadio Akron", "way/133439454", 20.681, -103.463),
@@ -301,7 +296,6 @@ def resumen_sedes(tabla, sedes, ronda):
     return resumen.merge(sedes, on="estadio", how="left", validate="one_to_one")
 
 
-# ───────────────────────────── Gráficos ─────────────────────────────
 def graficos(df):
     meses, clasif, paises, historia, texto = estadisticas(df)
     ancho = paises.div(paises.sum(axis=1), axis=0) * 100
@@ -324,7 +318,6 @@ def mapa(tabla):
                           map_style="carto-positron", height=580, title="Estadios del Mundial 2026")
 
 
-# ───────────────────────────── ¿Quién llegó a jugar? ─────────────────────────────
 def minutos_grupo(df):
     """Cruza por nombre el Excel del curso con los convocados de la API para saber su liga.
 
@@ -398,8 +391,6 @@ def cruce_apariciones(token, mundial, liga_por_id):
         "liga", "jugadores_distintos_API", "convocados_mundial", "mundialistas_confirmados",
         "partidos_liga_con_ambos_onces", "partidos_mundial_con_ambos_onces", "consulta_liga", "consulta_mundial"])
 
-
-# ───────────────────────────── Preparación y panel ─────────────────────────────
 def preparar(token, partidos_xlsx=None):
     OUT.mkdir(exist_ok=True)
     df, liga_por_id, fuentes, avisos = analizar(token)
